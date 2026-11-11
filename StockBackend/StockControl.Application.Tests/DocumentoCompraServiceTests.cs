@@ -24,7 +24,7 @@ public class DocumentoCompraServiceTests
     }
 
     [Fact]
-    public async Task Crear_ConCuatroDecimales_ConservaCantidadYPrecio()
+    public async Task Crear_ConCuatroDecimales_ConservaCantidadYRedondeaPrecio()
     {
         using var db = TestDb.Crear();
         var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
@@ -37,8 +37,60 @@ public class DocumentoCompraServiceTests
         var detalle = Assert.Single(doc.Detalles);
 
         Assert.Equal(1.2345m, detalle.Cantidad);
-        Assert.Equal(6.7891m, detalle.PrecioUnitario);
-        Assert.Equal(8.38114395m, detalle.Total);
+        Assert.Equal(6.79m, detalle.PrecioUnitario);
+        Assert.Equal(8.382255m, detalle.Total);
+    }
+
+    [Theory]
+    [InlineData("4.2266", "4.23")]
+    [InlineData("4.2166", "4.22")]
+    [InlineData("4.2250", "4.23")]
+    [InlineData("1.0050", "1.01")]
+    [InlineData("9.9999", "10.00")]
+    [InlineData("0.0049", "0.00")]
+    [InlineData("0.0050", "0.01")]
+    public async Task Crear_RedondeaPrecioADosDecimalesAntesDeCalcular(string ingresado, string esperado)
+    {
+        using var db = TestDb.Crear();
+        var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
+        var precio = decimal.Parse(ingresado, System.Globalization.CultureInfo.InvariantCulture);
+        var precioEsperado = decimal.Parse(esperado, System.Globalization.CultureInfo.InvariantCulture);
+        var peticion = Peticion() with { Detalles = [new(1, 1, 3, precio)] };
+
+        var doc = await service.CrearAsync(peticion);
+        Assert.Equal(precioEsperado, Assert.Single(doc.Detalles).PrecioUnitario);
+        Assert.Equal(3 * precioEsperado, doc.Total);
+        Assert.Equal(precioEsperado, db.Detalles.Single().PrecioUnitario);
+    }
+
+    [Fact]
+    public async Task Actualizar_RedondeaCadaPrecioYConservaDescuentos()
+    {
+        using var db = TestDb.Crear();
+        var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
+        var creado = await service.CrearAsync(Peticion());
+        var peticion = Peticion() with
+        {
+            Detalles = [new(1, 1, 3, 4.2266m, 1, 0.1234m), new(1, 1, 2, 1.0050m, 1)]
+        };
+
+        var actualizado = await service.ActualizarAsync(creado.Id, peticion);
+        Assert.NotNull(actualizado);
+        Assert.Equal(4.23m, actualizado.Detalles[0].PrecioUnitario);
+        Assert.Equal(1.01m, actualizado.Detalles[1].PrecioUnitario);
+        Assert.Equal(0.1234m, actualizado.Detalles[0].Descuento);
+        Assert.Equal(14.5866m, actualizado.Total);
+    }
+
+    [Fact]
+    public async Task Crear_ValidaDescuentoContraPrecioRedondeado()
+    {
+        using var db = TestDb.Crear();
+        var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
+        var peticion = Peticion() with { Detalles = [new(1, 1, 1, 4.2249m, 1, 4.2240m)] };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CrearAsync(peticion));
+        Assert.Contains("descuento", error.Message);
     }
 
     [Fact]

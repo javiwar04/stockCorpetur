@@ -301,7 +301,8 @@ public class DocumentoCompraService(
         ValidarMontoOperativo(linea.PrecioUnitario, "El precio unitario");
         ValidarMontoOperativo(linea.Descuento, "El descuento");
 
-        var bruto = linea.Cantidad * linea.PrecioUnitario;
+        var precioUnitario = decimal.Round(linea.PrecioUnitario, 2, MidpointRounding.AwayFromZero);
+        var bruto = linea.Cantidad * precioUnitario;
         if (linea.Descuento > bruto)
             throw new InvalidOperationException("El descuento no puede ser mayor al subtotal de la linea.");
 
@@ -315,7 +316,7 @@ public class DocumentoCompraService(
             ProductoId = linea.ProductoId,
             UnidadId = linea.UnidadId,
             Cantidad = linea.Cantidad,
-            PrecioUnitario = linea.PrecioUnitario,
+            PrecioUnitario = precioUnitario,
             Descuento = linea.Descuento,
             FactorABase = conversion.FactorABase,
         };

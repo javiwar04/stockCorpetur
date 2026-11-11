@@ -20,7 +20,18 @@ function lineaVacia(hotelId: number | '' = ''): LineaNueva {
   return { hotelId, productoId: '', unidadId: '', cantidad: '', precioUnitario: '', descuento: '' };
 }
 
-const Q = (n: number) => `Q${n.toLocaleString('es-GT', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`;
+const Q = (n: number) => `Q${n.toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const formatoPrecioUnitario = new Intl.NumberFormat('en-US', {
+  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+
+const redondearPrecioUnitario = (valor: string): string => {
+  if (!valor.trim()) return valor;
+  const precio = Number(valor);
+  if (!Number.isFinite(precio) || precio < 0) return valor;
+  return formatoPrecioUnitario.format(precio);
+};
 
 const fechaCorta = (fecha: string) =>
   new Intl.DateTimeFormat('es-GT', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(`${fecha}T00:00:00`));
@@ -236,7 +247,7 @@ export function DocumentosPage() {
         unidadId: l.unidadId,
         hotelId: l.hotelId,
         cantidad: String(l.cantidad),
-        precioUnitario: String(l.precioUnitario),
+        precioUnitario: redondearPrecioUnitario(String(l.precioUnitario)),
         descuento: String(l.descuento ?? 0),
       })),
     );
@@ -264,7 +275,7 @@ export function DocumentosPage() {
           unidadId: producto?.unidadBaseId ?? '',
           hotelId: sugerencia.hotelId,
           cantidad: String(linea.cantidadSugeridaBase),
-          precioUnitario: linea.ultimoPrecioBase != null ? String(linea.ultimoPrecioBase) : '',
+          precioUnitario: linea.ultimoPrecioBase != null ? redondearPrecioUnitario(String(linea.ultimoPrecioBase)) : '',
           descuento: '',
         };
       })
@@ -324,6 +335,7 @@ export function DocumentosPage() {
   const manejarEnterLinea = (e: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>) => {
     if (e.key !== 'Enter' || e.shiftKey) return;
     e.preventDefault();
+    e.currentTarget.blur();
     agregarLinea();
   };
 
@@ -336,7 +348,7 @@ export function DocumentosPage() {
     () =>
       lineas.reduce((acc, l) => {
         const cant = Number(l.cantidad) || 0;
-        const precio = Number(l.precioUnitario) || 0;
+        const precio = Number(redondearPrecioUnitario(l.precioUnitario)) || 0;
         const descuento = Number(l.descuento) || 0;
         return acc + Math.max(0, cant * precio - descuento);
       }, 0),
@@ -383,7 +395,7 @@ export function DocumentosPage() {
         productoId: Number(l.productoId),
         unidadId: Number(l.unidadId),
         cantidad: Number(l.cantidad),
-        precioUnitario: Number(l.precioUnitario),
+        precioUnitario: Number(redondearPrecioUnitario(l.precioUnitario)),
         descuento: Number(l.descuento) || 0,
       }));
 
@@ -728,7 +740,7 @@ export function DocumentosPage() {
                 <div className="space-y-2">
                   {lineas.map((linea, idx) => {
                     const conversiones = linea.productoId ? conversionesPorProducto[Number(linea.productoId)] : undefined;
-                    const bruto = (Number(linea.cantidad) || 0) * (Number(linea.precioUnitario) || 0);
+                    const bruto = (Number(linea.cantidad) || 0) * (Number(redondearPrecioUnitario(linea.precioUnitario)) || 0);
                     const subtotal = Math.max(0, bruto - (Number(linea.descuento) || 0));
                     const llaveRepetida = linea.hotelId !== '' && linea.productoId !== '' ? `${linea.hotelId}-${linea.productoId}` : '';
                     const repetida = llaveRepetida !== '' && productosRepetidos.has(llaveRepetida);
@@ -809,6 +821,8 @@ export function DocumentosPage() {
                             min="0"
                             value={linea.precioUnitario}
                             onChange={(e) => actualizarLinea(idx, { precioUnitario: e.target.value })}
+                            onBlur={(e) => actualizarLinea(idx, { precioUnitario: redondearPrecioUnitario(e.target.value) })}
+                            aria-label={`Precio unitario linea ${idx + 1}`}
                             onKeyDown={manejarEnterLinea}
                             className="field bg-white"
                           />
