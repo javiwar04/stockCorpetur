@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using StockControl.Application.Auditoria;
 using StockControl.Application.Common.Interfaces;
+using StockControl.Application.Compras;
 using StockControl.Domain.Entities;
 using StockControl.Domain.Enums;
 
@@ -321,15 +322,14 @@ public class CierreMensualService(
             .Where(d => d.DocumentoCompra.Estado == EstadoDocumentoCompra.Recibido
                         && d.DocumentoCompra.Fecha < finExclusivo
                         && d.FactorABase > 0)
+            .ConImportes()
             .Select(d => new
             {
-                d.Id,
-                d.ProductoId,
-                d.HotelId,
-                d.DocumentoCompra.Fecha,
-                PrecioBase = d.FactorABase == 0 || d.Cantidad == 0
-                    ? 0
-                    : (d.Cantidad * d.PrecioUnitario - d.Descuento) / (d.Cantidad * d.FactorABase),
+                d.Linea.Id,
+                d.Linea.ProductoId,
+                d.Linea.HotelId,
+                d.Linea.DocumentoCompra.Fecha,
+                PrecioBase = d.CantidadBase == 0 ? 0 : d.Total / d.CantidadBase,
             })
             .ToListAsync(ct);
 

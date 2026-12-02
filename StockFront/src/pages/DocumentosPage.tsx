@@ -11,6 +11,7 @@ import {
   recibirDocumento,
 } from '../features/compras/comprasApi';
 import type { CrearDocumentoCompraRequest, EstadoDocumentoCompra, LineaNueva, TipoCompra } from '../features/compras/types';
+import { importesDocumento, quetzales as Q } from '../features/compras/importes';
 import { listarConversiones, listarHoteles, listarProductos, listarProveedores } from '../features/catalogos/catalogosApi';
 import type { Conversion } from '../features/catalogos/types';
 import { useAuth } from '../features/auth/authStore';
@@ -19,19 +20,6 @@ import type { SugerenciaCompra } from '../features/inventario/inventarioApi';
 function lineaVacia(hotelId: number | '' = ''): LineaNueva {
   return { hotelId, productoId: '', unidadId: '', cantidad: '', precioUnitario: '', descuento: '' };
 }
-
-const Q = (n: number) => `Q${n.toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-const formatoPrecioUnitario = new Intl.NumberFormat('en-US', {
-  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
-
-const redondearPrecioUnitario = (valor: string): string => {
-  if (!valor.trim()) return valor;
-  const precio = Number(valor);
-  if (!Number.isFinite(precio) || precio < 0) return valor;
-  return formatoPrecioUnitario.format(precio);
-};
 
 const fechaCorta = (fecha: string) =>
   new Intl.DateTimeFormat('es-GT', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(`${fecha}T00:00:00`));
@@ -247,7 +235,7 @@ export function DocumentosPage() {
         unidadId: l.unidadId,
         hotelId: l.hotelId,
         cantidad: String(l.cantidad),
-        precioUnitario: redondearPrecioUnitario(String(l.precioUnitario)),
+        precioUnitario: String(l.precioUnitario),
         descuento: String(l.descuento ?? 0),
       })),
     );
@@ -275,7 +263,7 @@ export function DocumentosPage() {
           unidadId: producto?.unidadBaseId ?? '',
           hotelId: sugerencia.hotelId,
           cantidad: String(linea.cantidadSugeridaBase),
-          precioUnitario: linea.ultimoPrecioBase != null ? redondearPrecioUnitario(String(linea.ultimoPrecioBase)) : '',
+          precioUnitario: linea.ultimoPrecioBase != null ? String(linea.ultimoPrecioBase) : '',
           descuento: '',
         };
       })
@@ -344,16 +332,7 @@ export function DocumentosPage() {
     if (productoId !== '') void cargarConversiones(productoId);
   };
 
-  const totalDocumento = useMemo(
-    () =>
-      lineas.reduce((acc, l) => {
-        const cant = Number(l.cantidad) || 0;
-        const precio = Number(redondearPrecioUnitario(l.precioUnitario)) || 0;
-        const descuento = Number(l.descuento) || 0;
-        return acc + Math.max(0, cant * precio - descuento);
-      }, 0),
-    [lineas],
-  );
+  const { importes, total: totalDocumento } = useMemo(() => importesDocumento(lineas), [lineas]);
 
   const productosRepetidos = useMemo(() => {
     const vistos = new Set<string>();
@@ -388,19 +367,21 @@ export function DocumentosPage() {
     if (lineaConMasDeCuatroDecimales) {
       return setError('Cantidad, precio unitario y descuento permiten maximo 4 decimales.');
     }
-    const detalles = lineas
-      .filter((l) => l.hotelId && l.productoId && l.unidadId && l.cantidad && l.precioUnitario)
-      .map((l) => ({
+    const iniciadas = lineas.filter((l) => l.productoId || l.unidadId || l.cantidad || l.precioUnitario || Number(l.descuento));
+    if (iniciadas.some((l) => !l.hotelId || !l.productoId || !l.unidadId || !l.cantidad || !l.precioUnitario)) {
+      return setError('Completa o elimina las líneas pendientes antes de guardar.');
+    }
+    const detalles = iniciadas.map((l) => ({
         hotelId: Number(l.hotelId),
         productoId: Number(l.productoId),
         unidadId: Number(l.unidadId),
         cantidad: Number(l.cantidad),
-        precioUnitario: Number(redondearPrecioUnitario(l.precioUnitario)),
+        precioUnitario: Number(l.precioUnitario),
         descuento: Number(l.descuento) || 0,
       }));
 
     if (detalles.length === 0) return setError('Agrega al menos un producto con hotel, cantidad y precio.');
-    if (detalles.some((l) => l.descuento > l.cantidad * l.precioUnitario)) {
+    if (importes.some((l) => l.descuentoExcesivo)) {
       return setError('El descuento no puede ser mayor al subtotal de la linea.');
     }
 
@@ -720,7 +701,7 @@ export function DocumentosPage() {
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div>
                     <h3 className="card-title">Productos</h3>
-                    <p className="mt-1 text-xs text-slate-500">Solo los documentos recibidos actualizan inventario y reportes.</p>
+                    <p className="mt-1 text-xs text-slate-500">Cada línea usa el precio ingresado con hasta 4 decimales y redondea el total después del descuento.</p>
                   </div>
                   <button
                     type="button"
@@ -740,8 +721,7 @@ export function DocumentosPage() {
                 <div className="space-y-2">
                   {lineas.map((linea, idx) => {
                     const conversiones = linea.productoId ? conversionesPorProducto[Number(linea.productoId)] : undefined;
-                    const bruto = (Number(linea.cantidad) || 0) * (Number(redondearPrecioUnitario(linea.precioUnitario)) || 0);
-                    const subtotal = Math.max(0, bruto - (Number(linea.descuento) || 0));
+                    const subtotal = importes[idx].total;
                     const llaveRepetida = linea.hotelId !== '' && linea.productoId !== '' ? `${linea.hotelId}-${linea.productoId}` : '';
                     const repetida = llaveRepetida !== '' && productosRepetidos.has(llaveRepetida);
 
@@ -816,13 +796,10 @@ export function DocumentosPage() {
                         <div>
                           <label className="label">Precio unit.</label>
                           <input
-                            type="number"
-                            step="0.0001"
-                            min="0"
+                            type="number" step="0.0001" min="0" inputMode="decimal"
+                            aria-label={`Precio unitario linea ${idx + 1}`}
                             value={linea.precioUnitario}
                             onChange={(e) => actualizarLinea(idx, { precioUnitario: e.target.value })}
-                            onBlur={(e) => actualizarLinea(idx, { precioUnitario: redondearPrecioUnitario(e.target.value) })}
-                            aria-label={`Precio unitario linea ${idx + 1}`}
                             onKeyDown={manejarEnterLinea}
                             className="field bg-white"
                           />

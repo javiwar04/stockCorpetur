@@ -1,4 +1,7 @@
+using System.Globalization;
 using StockControl.Application.Compras;
+using StockControl.Application.CuentasPorPagar;
+using StockControl.Application.Dashboard;
 using StockControl.Application.Inventario;
 using StockControl.Domain.Enums;
 
@@ -24,7 +27,7 @@ public class DocumentoCompraServiceTests
     }
 
     [Fact]
-    public async Task Crear_ConCuatroDecimales_ConservaCantidadYRedondeaPrecio()
+    public async Task Crear_ConservaCantidadYPrecioAlReabrir()
     {
         using var db = TestDb.Crear();
         var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
@@ -34,37 +37,41 @@ public class DocumentoCompraServiceTests
         };
 
         var doc = await service.CrearAsync(peticion);
-        var detalle = Assert.Single(doc.Detalles);
+        db.ChangeTracker.Clear();
+        var guardado = await service.ObtenerAsync(doc.Id);
+        Assert.NotNull(guardado);
+        var detalle = Assert.Single(guardado.Detalles);
 
         Assert.Equal(1.2345m, detalle.Cantidad);
-        Assert.Equal(6.79m, detalle.PrecioUnitario);
-        Assert.Equal(8.382255m, detalle.Total);
+        Assert.Equal(6.7891m, detalle.PrecioUnitario);
+        Assert.Equal(8.38m, detalle.Total);
+        Assert.Equal(detalle.Total, guardado.Total);
     }
 
     [Theory]
-    [InlineData("4.2266", "4.23")]
-    [InlineData("4.2166", "4.22")]
-    [InlineData("4.2250", "4.23")]
-    [InlineData("1.0050", "1.01")]
-    [InlineData("9.9999", "10.00")]
-    [InlineData("0.0049", "0.00")]
-    [InlineData("0.0050", "0.01")]
-    public async Task Crear_RedondeaPrecioADosDecimalesAntesDeCalcular(string ingresado, string esperado)
+    [InlineData(24, "4.1666", "100.00")]
+    [InlineData(3, "4.2266", "12.68")]
+    [InlineData(1, "1.0050", "1.01")]
+    [InlineData(1, "9.9999", "10.00")]
+    [InlineData(1, "0.0049", "0.00")]
+    [InlineData(2, "0.0049", "0.01")]
+    public async Task Crear_RedondeaSoloElImporteDeLaLinea(int cantidad, string ingresado, string esperado)
     {
         using var db = TestDb.Crear();
         var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
-        var precio = decimal.Parse(ingresado, System.Globalization.CultureInfo.InvariantCulture);
-        var precioEsperado = decimal.Parse(esperado, System.Globalization.CultureInfo.InvariantCulture);
-        var peticion = Peticion() with { Detalles = [new(1, 1, 3, precio)] };
+        var precio = decimal.Parse(ingresado, CultureInfo.InvariantCulture);
+        var total = decimal.Parse(esperado, CultureInfo.InvariantCulture);
+        var peticion = Peticion() with { Detalles = [new(1, 1, cantidad, precio)] };
 
         var doc = await service.CrearAsync(peticion);
-        Assert.Equal(precioEsperado, Assert.Single(doc.Detalles).PrecioUnitario);
-        Assert.Equal(3 * precioEsperado, doc.Total);
-        Assert.Equal(precioEsperado, db.Detalles.Single().PrecioUnitario);
+        Assert.Equal(precio, Assert.Single(doc.Detalles).PrecioUnitario);
+        Assert.Equal(total, doc.Total);
+        Assert.Equal(total, doc.Detalles[0].Total);
+        Assert.Equal(precio, db.Detalles.Single().PrecioUnitario);
     }
 
     [Fact]
-    public async Task Actualizar_RedondeaCadaPrecioYConservaDescuentos()
+    public async Task Actualizar_SumaImportesPorLineaDespuesDeDescontar()
     {
         using var db = TestDb.Crear();
         var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
@@ -76,21 +83,65 @@ public class DocumentoCompraServiceTests
 
         var actualizado = await service.ActualizarAsync(creado.Id, peticion);
         Assert.NotNull(actualizado);
-        Assert.Equal(4.23m, actualizado.Detalles[0].PrecioUnitario);
-        Assert.Equal(1.01m, actualizado.Detalles[1].PrecioUnitario);
+        Assert.Equal(4.2266m, actualizado.Detalles[0].PrecioUnitario);
+        Assert.Equal(1.0050m, actualizado.Detalles[1].PrecioUnitario);
         Assert.Equal(0.1234m, actualizado.Detalles[0].Descuento);
-        Assert.Equal(14.5866m, actualizado.Total);
+        Assert.Equal(12.56m, actualizado.Detalles[0].Total);
+        Assert.Equal(2.01m, actualizado.Detalles[1].Total);
+        Assert.Equal(14.57m, actualizado.Total);
     }
 
     [Fact]
-    public async Task Crear_ValidaDescuentoContraPrecioRedondeado()
+    public async Task Crear_ValidaDescuentoContraElBrutoExacto()
     {
         using var db = TestDb.Crear();
         var service = new DocumentoCompraService(db, new CurrentUserFake(esAdmin: true));
         var peticion = Peticion() with { Detalles = [new(1, 1, 1, 4.2249m, 1, 4.2240m)] };
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CrearAsync(peticion));
+        Assert.Equal(0m, (await service.CrearAsync(peticion)).Total);
+        var invalida = Peticion(numero: "DOC-002") with { Detalles = [new(1, 1, 1, 4.2249m, 1, 4.2250m)] };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CrearAsync(invalida));
         Assert.Contains("descuento", error.Message);
+    }
+
+    [Fact]
+    public async Task Crear_SumaLineasEnCentavosYPermiteLiquidarElImporteFacturado()
+    {
+        using var db = TestDb.Crear();
+        var user = new CurrentUserFake(esAdmin: true);
+        var compras = new DocumentoCompraService(db, user);
+        var cuentas = new CuentasPorPagarService(db, user);
+        var doc = await compras.CrearAsync(Peticion() with
+        {
+            Detalles = [new(1, 1, 24, 4.1666m), new(1, 1, 1, 0.005m), new(1, 1, 1, 1.005m, 1, 0.004m), new(1, 1, 1, 0.005m)],
+        });
+        db.ChangeTracker.Clear();
+
+        Assert.Equal(101.02m, doc.Total);
+        Assert.Equal(doc.Total, (await new DashboardService(db, user).ResumenMensualAsync(2026, 7, 1)).GastoTotal);
+        await cuentas.RegistrarPagoAsync(new(doc.Id, doc.Fecha, doc.Total, "Transferencia", null, null));
+        var cuenta = Assert.Single((await cuentas.ListarAsync(new(null, null, null, null, SoloPendientes: false))).Cuentas);
+        Assert.Equal(0m, cuenta.Saldo);
+        Assert.Equal("Pagado", cuenta.Estado);
+    }
+
+    [Fact]
+    public async Task HistoricoSinImporteFacturado_ConservaElSaldoOriginal()
+    {
+        using var db = TestDb.Crear();
+        var user = new CurrentUserFake(esAdmin: true);
+        var doc = TestDb.AgregarCompra(db, 1, "HIST", new DateOnly(2026, 7, 1), 1.2345m, 1m);
+        db.Entry(db.Detalles.Single()).Property(l => l.ImporteFacturado).CurrentValue = null;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var compra = await new DocumentoCompraService(db, user).ObtenerAsync(doc.Id);
+        Assert.NotNull(compra);
+        Assert.Equal(1.2345m, compra.Total);
+        Assert.Equal(compra.Total, (await new DashboardService(db, user).ResumenMensualAsync(2026, 7, 1)).GastoTotal);
+        var cuentas = new CuentasPorPagarService(db, user);
+        await cuentas.RegistrarPagoAsync(new(doc.Id, doc.Fecha, 1.2345m, "Transferencia", null, null));
+        Assert.Empty((await cuentas.ListarAsync(new(null, null, null, null))).Cuentas);
     }
 
     [Fact]

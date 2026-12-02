@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using StockControl.Application.Common.Interfaces;
+using StockControl.Application.Compras;
 using StockControl.Domain.Entities;
 using StockControl.Domain.Enums;
 
@@ -18,20 +19,20 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
         var fin = inicio.AddMonths(1);
         var inicioAnterior = inicio.AddMonths(-1);
 
-        var delMes = Detalles(hotelId).Where(d => d.DocumentoCompra.Fecha >= inicio && d.DocumentoCompra.Fecha < fin);
+        var delMes = Detalles(hotelId).Where(d => d.DocumentoCompra.Fecha >= inicio && d.DocumentoCompra.Fecha < fin).ConImportes();
 
-        var gastoTotal = await delMes.SumAsync(d => (decimal?)(d.Cantidad * d.PrecioUnitario - d.Descuento), ct) ?? 0m;
+        var gastoTotal = await delMes.SumAsync(d => (decimal?)d.Total, ct) ?? 0m;
 
         var gastoAnterior = await Detalles(hotelId)
             .Where(d => d.DocumentoCompra.Fecha >= inicioAnterior && d.DocumentoCompra.Fecha < inicio)
-            .SumAsync(d => (decimal?)(d.Cantidad * d.PrecioUnitario - d.Descuento), ct) ?? 0m;
+            .ConImportes().SumAsync(d => (decimal?)d.Total, ct) ?? 0m;
 
         var documentos = await Documentos(hotelId)
             .CountAsync(d => d.Fecha >= inicio && d.Fecha < fin, ct);
 
         var porHotelRaw = await delMes
-            .GroupBy(d => new { d.HotelId, d.Hotel.Nombre })
-            .Select(g => new { g.Key.HotelId, g.Key.Nombre, Gasto = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento) })
+            .GroupBy(d => new { d.Linea.HotelId, d.Linea.Hotel.Nombre })
+            .Select(g => new { g.Key.HotelId, g.Key.Nombre, Gasto = g.Sum(d => d.Total) })
             .OrderByDescending(x => x.Gasto)
             .ToListAsync(ct);
 
@@ -59,8 +60,8 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
         }).ToList();
 
         var porCategoria = await delMes
-            .GroupBy(d => d.Producto.Categoria)
-            .Select(g => new { g.Key, Gasto = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento) })
+            .GroupBy(d => d.Linea.Producto.Categoria)
+            .Select(g => new { g.Key, Gasto = g.Sum(d => d.Total) })
             .OrderByDescending(x => x.Gasto)
             .ToListAsync(ct);
 
@@ -97,13 +98,14 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
 
         var puntos = await Detalles(hotelId)
             .Where(d => d.ProductoId == productoId && d.DocumentoCompra.Fecha >= desde)
-            .GroupBy(d => new { d.DocumentoCompra.Fecha.Year, d.DocumentoCompra.Fecha.Month })
+            .ConImportes()
+            .GroupBy(d => new { d.Linea.DocumentoCompra.Fecha.Year, d.Linea.DocumentoCompra.Fecha.Month })
             .Select(g => new
             {
                 g.Key.Year,
                 g.Key.Month,
-                Gasto = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento),
-                CantidadBase = g.Sum(d => d.Cantidad * d.FactorABase),
+                Gasto = g.Sum(d => d.Total),
+                CantidadBase = g.Sum(d => d.CantidadBase),
             })
             .OrderBy(x => x.Year).ThenBy(x => x.Month)
             .ToListAsync(ct);
@@ -121,12 +123,13 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
 
         var filas = await Detalles(hotelId)
             .Where(d => d.DocumentoCompra.Fecha >= desde)
+            .ConImportes()
             .GroupBy(d => new
             {
-                d.HotelId,
-                Hotel = d.Hotel.Nombre,
-                d.DocumentoCompra.Fecha.Year,
-                d.DocumentoCompra.Fecha.Month,
+                d.Linea.HotelId,
+                Hotel = d.Linea.Hotel.Nombre,
+                d.Linea.DocumentoCompra.Fecha.Year,
+                d.Linea.DocumentoCompra.Fecha.Month,
             })
             .Select(g => new
             {
@@ -134,7 +137,7 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
                 g.Key.Hotel,
                 g.Key.Year,
                 g.Key.Month,
-                Gasto = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento),
+                Gasto = g.Sum(d => d.Total),
             })
             .ToListAsync(ct);
 
@@ -158,14 +161,15 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
         // Precio ponderado reciente (últimos 30 días) por producto.
         var recientes = await Detalles(hotelId)
             .Where(d => d.DocumentoCompra.Fecha >= inicioReciente)
-            .GroupBy(d => new { d.ProductoId, Producto = d.Producto.Nombre, Unidad = d.Producto.UnidadBase.Nombre })
+            .ConImportes()
+            .GroupBy(d => new { d.Linea.ProductoId, Producto = d.Linea.Producto.Nombre, Unidad = d.Linea.Producto.UnidadBase.Nombre })
             .Select(g => new
             {
                 g.Key.ProductoId,
                 g.Key.Producto,
                 g.Key.Unidad,
-                Precio = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento) / g.Sum(d => d.Cantidad * d.FactorABase),
-                UltimaCompra = g.Max(d => d.DocumentoCompra.Fecha),
+                Precio = g.Sum(d => d.Total) / g.Sum(d => d.CantidadBase),
+                UltimaCompra = g.Max(d => d.Linea.DocumentoCompra.Fecha),
             })
             .ToListAsync(ct);
 
@@ -177,11 +181,12 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
             .Where(d => ids.Contains(d.ProductoId)
                         && d.DocumentoCompra.Fecha >= inicioReferencia
                         && d.DocumentoCompra.Fecha < inicioReciente)
-            .GroupBy(d => d.ProductoId)
+            .ConImportes()
+            .GroupBy(d => d.Linea.ProductoId)
             .Select(g => new
             {
                 ProductoId = g.Key,
-                Precio = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento) / g.Sum(d => d.Cantidad * d.FactorABase),
+                Precio = g.Sum(d => d.Total) / g.Sum(d => d.CantidadBase),
             })
             .ToDictionaryAsync(x => x.ProductoId, x => x.Precio, ct);
 
@@ -236,17 +241,16 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
             .Where(d => d.DocumentoCompra.Estado == EstadoDocumentoCompra.Recibido
                         && hotelIds.Contains(d.HotelId)
                         && d.DocumentoCompra.Fecha < fin)
+            .ConImportes()
             .Select(d => new
             {
-                d.Id,
-                d.ProductoId,
-                d.HotelId,
-                d.DocumentoCompra.Fecha,
-                CantidadBase = d.Cantidad * d.FactorABase,
-                Total = d.Cantidad * d.PrecioUnitario - d.Descuento,
-                PrecioBase = d.FactorABase == 0 || d.Cantidad == 0
-                    ? 0
-                    : (d.Cantidad * d.PrecioUnitario - d.Descuento) / (d.Cantidad * d.FactorABase),
+                d.Linea.Id,
+                d.Linea.ProductoId,
+                d.Linea.HotelId,
+                d.Linea.DocumentoCompra.Fecha,
+                d.CantidadBase,
+                d.Total,
+                PrecioBase = d.CantidadBase == 0 ? 0 : d.Total / d.CantidadBase,
             })
             .ToListAsync(ct);
 
@@ -514,12 +518,13 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
         var desde = MesesAtras(meses);
         return Detalles(hotelId)
             .Where(d => d.DocumentoCompra.Fecha >= desde)
+            .ConImportes()
             .GroupBy(d => new
             {
-                d.ProductoId,
-                Producto = d.Producto.Nombre,
-                d.Producto.Categoria,
-                Unidad = d.Producto.UnidadBase.Nombre,
+                d.Linea.ProductoId,
+                Producto = d.Linea.Producto.Nombre,
+                d.Linea.Producto.Categoria,
+                Unidad = d.Linea.Producto.UnidadBase.Nombre,
             })
             .Select(g => new AgregadoProducto
             {
@@ -527,8 +532,8 @@ public class DashboardService(IApplicationDbContext db, ICurrentUser currentUser
                 Producto = g.Key.Producto,
                 Categoria = g.Key.Categoria,
                 Unidad = g.Key.Unidad,
-                CantidadBase = g.Sum(d => d.Cantidad * d.FactorABase),
-                Gasto = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento),
+                CantidadBase = g.Sum(d => d.CantidadBase),
+                Gasto = g.Sum(d => d.Total),
             });
     }
 

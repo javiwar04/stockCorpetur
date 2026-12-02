@@ -8,6 +8,16 @@ namespace StockControl.Domain.Entities;
 /// </summary>
 public class DetalleCompra : EntidadBase
 {
+    private DetalleCompra() { }
+
+    public DetalleCompra(decimal cantidad, decimal precioUnitario, decimal descuento = 0m)
+    {
+        Cantidad = cantidad;
+        PrecioUnitario = precioUnitario;
+        Descuento = descuento;
+        ImporteFacturado = decimal.Round(cantidad * precioUnitario - descuento, 2, MidpointRounding.AwayFromZero);
+    }
+
     public int DocumentoCompraId { get; set; }
     public DocumentoCompra DocumentoCompra { get; set; } = null!;
 
@@ -21,9 +31,12 @@ public class DetalleCompra : EntidadBase
     public int UnidadId { get; set; }
     public UnidadMedida Unidad { get; set; } = null!;
 
-    public decimal Cantidad { get; set; }
-    public decimal PrecioUnitario { get; set; }
-    public decimal Descuento { get; set; }
+    public decimal Cantidad { get; private set; }
+    public decimal PrecioUnitario { get; private set; }
+    public decimal Descuento { get; private set; }
+
+    /// <summary>Importe neto en centavos. Las líneas históricas sin este valor conservan su cálculo original.</summary>
+    public decimal? ImporteFacturado { get; private set; }
 
     /// <summary>
     /// Factor de conversión a unidad base aplicado al momento de registrar
@@ -31,7 +44,7 @@ public class DetalleCompra : EntidadBase
     /// </summary>
     public decimal FactorABase { get; set; } = 1m;
 
-    public decimal Total => Cantidad * PrecioUnitario - Descuento;
+    public decimal Total => ImporteFacturado ?? (Cantidad * PrecioUnitario - Descuento);
 
     /// <summary>Cantidad expresada en la unidad base del producto.</summary>
     public decimal CantidadBase => Cantidad * FactorABase;

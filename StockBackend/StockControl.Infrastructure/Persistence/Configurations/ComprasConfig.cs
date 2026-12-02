@@ -42,6 +42,7 @@ public class DetalleCompraConfig : IEntityTypeConfiguration<DetalleCompra>
         b.Property(x => x.Cantidad).HasPrecision(18, 4);
         b.Property(x => x.PrecioUnitario).HasPrecision(18, 4);
         b.Property(x => x.Descuento).HasPrecision(18, 4);
+        b.Property(x => x.ImporteFacturado).HasPrecision(30, 2);
         b.Property(x => x.FactorABase).HasPrecision(18, 4);
 
         // Propiedades derivadas: no se persisten.

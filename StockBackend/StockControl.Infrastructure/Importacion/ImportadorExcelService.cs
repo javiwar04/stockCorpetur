@@ -135,14 +135,11 @@ public class ImportadorExcelService(IApplicationDbContext db) : IImportadorExcel
                         continue;
                     }
 
-                    documento.Detalles.Add(new DetalleCompra
+                    documento.Detalles.Add(new DetalleCompra(cantidad, precio)
                     {
                         HotelId = hotel.Id,
                         Producto = producto,
                         UnidadId = unidadBase.Id,
-                        Cantidad = cantidad,
-                        PrecioUnitario = precio,
-                        Descuento = 0m,
                         FactorABase = 1m,
                     });
                 }

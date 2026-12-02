@@ -537,6 +537,10 @@ namespace StockControl.Infrastructure.Persistence.Migrations
                     b.Property<int>("HotelId")
                         .HasColumnType("int");
 
+                    b.Property<decimal?>("ImporteFacturado")
+                        .HasPrecision(30, 2)
+                        .HasColumnType("decimal(30,2)");
+
                     b.Property<DateTime?>("ModificadoEn")
                         .HasColumnType("datetime2");
 

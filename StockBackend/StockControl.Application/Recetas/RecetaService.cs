@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using StockControl.Application.Common;
 using StockControl.Application.Common.Interfaces;
+using StockControl.Application.Compras;
 using StockControl.Domain.Entities;
 using StockControl.Domain.Enums;
 
@@ -152,11 +153,12 @@ public class RecetaService(IApplicationDbContext db) : IRecetaService
             .Where(d => productoIds.Contains(d.ProductoId)
                         && d.DocumentoCompra.Fecha >= desde
                         && d.DocumentoCompra.Estado == EstadoDocumentoCompra.Recibido)
-            .GroupBy(d => d.ProductoId)
+            .ConImportes()
+            .GroupBy(d => d.Linea.ProductoId)
             .Select(g => new
             {
                 ProductoId = g.Key,
-                Precio = g.Sum(d => d.Cantidad * d.PrecioUnitario - d.Descuento) / g.Sum(d => d.Cantidad * d.FactorABase),
+                Precio = g.Sum(d => d.Total) / g.Sum(d => d.CantidadBase),
             })
             .ToDictionaryAsync(x => x.ProductoId, x => x.Precio, ct);
 
